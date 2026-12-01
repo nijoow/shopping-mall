@@ -3,6 +3,7 @@ name: CI
 on:
   pull_request:
     branches: [main, develop]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches: [main, develop]
 
@@ -14,6 +15,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pr-title:
+    name: PR title
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check Korean commit prefix convention
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          title = os.environ["PR_TITLE"]
+          if not (re.fullmatch(r"(feat|fix|design|refactor|docs|test|chore): \S[^\r\n]*", title) and re.search(r"[가-힣]", title)):
+              sys.exit("Use an approved prefix and a short Korean title, e.g. fix: 모바일 메뉴 닫기")
+          PY
   quality:
     name: type-check · lint · tests · build · browser · PostgreSQL
     runs-on: ubuntu-latest
@@ -36,8 +53,10 @@ jobs:
       NEXT_TELEMETRY_DISABLED: '1'
       NIJOOW_TEST_POSTGRES_URL: postgresql://nijoow_test:nijoow_ci_only@127.0.0.1:5432/nijoow_test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version-file: .nvmrc
       - name: Install pinned dependencies
@@ -58,3 +77,11 @@ jobs:
           NIJOOW_POSTGRES_URL: ${{ env.NIJOOW_TEST_POSTGRES_URL }}
       - name: PostgreSQL persistence and concurrency checks
         run: node .yarn/releases/yarn-4.0.2.cjs test:postgres
+      - name: Attach browser failure traces
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: browser-failures
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
