@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { PRODUCTS } from '@/domain/catalog';
+import { PRODUCTS, productSearchRank } from '@/domain/catalog';
 import { ProductCard } from './ProductCard';
 import { EmptyState } from './StateView';
 const categories = [
@@ -20,15 +20,14 @@ export function Shop({ category }: { category: string }) {
   const products = useMemo(() => {
     let result = PRODUCTS.filter(
       p =>
-        (category === 'all' || p.category === category) &&
-        (!filter || p.model) &&
-        (!q ||
-          `${p.name} ${p.subtitle} ${p.description} ${p.id}`
-            .toLowerCase()
-            .includes(q.toLowerCase())),
-    );
-    if (sort === 'asc') result = [...result].sort((a, b) => a.price - b.price);
-    if (sort === 'desc') result = [...result].sort((a, b) => b.price - a.price);
+        (category === 'all' || p.category === category) && (!filter || p.model),
+    )
+      .map(product => ({ product, rank: productSearchRank(product, q) }))
+      .filter(item => item.rank > 0)
+      .sort((a, b) => b.rank - a.rank)
+      .map(item => item.product);
+    if (sort === 'asc') result = result.sort((a, b) => a.price - b.price);
+    if (sort === 'desc') result = result.sort((a, b) => b.price - a.price);
     return result;
   }, [category, filter, sort, q]);
   return (

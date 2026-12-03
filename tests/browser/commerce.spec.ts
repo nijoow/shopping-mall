@@ -258,6 +258,8 @@ test('failed save keeps edits: network retry, real revision conflict and indepen
   await page.setViewportSize({ width: 1280, height: 960 });
   await page.goto('/studio/low');
   await modelLoaded(page, 'low', 3);
+  const name = page.getByTestId('design-name');
+  await name.fill('SAVED BEFORE FAILURE');
   await expect.poll(async () => (await state(page)).designs.length).toBe(1);
   let failSave = true;
   const intercept = async (route: Route) => {
@@ -267,7 +269,6 @@ test('failed save keeps edits: network retry, real revision conflict and indepen
     else await route.continue();
   };
   await page.route('**/api/demo', intercept);
-  const name = page.getByTestId('design-name');
   await name.fill('NETWORK RECOVERY');
   const failure = page.locator(
     '[role="alert"][data-error-code="NETWORK_ERROR"]',
@@ -454,6 +455,8 @@ test('an invalid stored draft cannot strand the editor in a failed-save loop', a
   await expect(page.getByTestId('design-name')).toHaveValue(
     'EVERYDAY LOW — MY EDIT',
   );
+  expect((await state(page)).designs).toHaveLength(0);
+  await page.getByLabel('각인', { exact: true }).fill('LOW3');
   await expect.poll(async () => (await state(page)).designs.length).toBe(1);
   expect((await state(page)).designs[0].config.modelVersion).toBe(3);
   await expect(page.locator('[role="alert"][data-error-code]')).toHaveCount(0);

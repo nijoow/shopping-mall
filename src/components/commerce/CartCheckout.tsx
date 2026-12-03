@@ -13,6 +13,7 @@ import {
   MAX_QUANTITY,
   money,
   MATERIALS,
+  productPhoto,
 } from '@/domain/catalog';
 import { orderTotals } from '@/domain/orders';
 import { ADDRESSES, type CartLine, type DemoOrder } from '@/domain/types';
@@ -32,7 +33,7 @@ function LineSummary({
     <>
       <Link href={`/product/${line.productId}`} className="cart-photo">
         <Image
-          src={line.preview ?? line.product.image}
+          src={line.preview ?? productPhoto(line.product, line.config)}
           alt={line.product.name}
           fill
           unoptimized={!!line.preview}
