@@ -6,7 +6,13 @@ import { useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { ArrowUpRight, Heart, RotateCcw } from 'lucide-react';
-import { money, PRESETS, presetConfig, type Product } from '@/domain/catalog';
+import {
+  money,
+  PRESETS,
+  presetConfig,
+  productPhoto,
+  type Product,
+} from '@/domain/catalog';
 import ProductViewer from '@/components/three/ProductViewer';
 import { startDirectOrder } from './direct-order';
 import { DataGuard } from './StateView';
@@ -78,7 +84,7 @@ export function ProductDetail({ product }: { product: Product }) {
               <ProductViewer config={config} cameraView={view} zoom={zoom} />
             ) : (
               <Image
-                src={product.image}
+                src={productPhoto(product, config)}
                 alt={product.name}
                 fill
                 priority

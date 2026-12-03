@@ -148,6 +148,24 @@ export function presetConfig(model: ModelId, preset: string): DesignConfig {
     };
   return config;
 }
+/** Use the editorial product photo for non-preset configurations. */
+export function productPhoto(product: Product, config: DesignConfig | null) {
+  if (!config || product.model !== config.model) return product.image;
+  const { model, modelVersion, colors, material, engraving } = config;
+  const preset = PRESETS.find(({ id }) => {
+    const target = presetConfig(model, id);
+    return (
+      modelVersion === target.modelVersion &&
+      material === target.material &&
+      !engraving &&
+      PARTS.every(({ id: part }) => colors[part] === target.colors[part])
+    );
+  });
+  if (!preset || preset.id === 'original') return modelPoster(config);
+  return (
+    '/editorial/' + model + '-v' + modelVersion + '-' + preset.id + '.webp'
+  );
+}
 const shoes = ['250', '260', '270', '280', '290'];
 const apparel = ['S', 'M', 'L', 'XL'];
 export const PRODUCTS: Product[] = [
@@ -255,6 +273,39 @@ export const PRODUCTS: Product[] = [
     composition: '낮은 크라운과 곡선형 챙, 올리브 컬러의 디자인입니다.',
   },
 ];
+const searchTerms: Record<string, readonly string[]> = {
+  runner: ['러너', '스니커즈', '운동화', '신발'],
+  low: ['로우탑', '스니커즈', '운동화', '신발'],
+  'field-jacket': ['재킷', '자켓', '아우터'],
+  'crew-knit': ['니트', '크루넥', '스웨터'],
+  'wide-trouser': ['바지', '팬츠', '트라우저'],
+  crossbody: ['가방', '크로스백', '백'],
+  'everyday-cap': ['모자', '캡', '볼캡'],
+};
+const categorySearchTerms = {
+  sneakers: '스니커즈 운동화 신발',
+  clothing: '의류 옷',
+  accessories: '잡화 액세서리 악세사리',
+};
+export function productSearchRank(product: Product, query: string) {
+  const text = query.trim().normalize('NFKC').toLowerCase();
+  if (!text) return 1;
+  const category = categorySearchTerms[product.category];
+  const names = [
+    product.name.toLowerCase(),
+    product.id,
+    ...(searchTerms[product.id] ?? []),
+  ];
+  if (names.some(name => name === text)) return 4;
+  if (names.some(name => name.includes(text))) return 3;
+  if (category.includes(text)) return 2;
+  return `${product.subtitle} ${product.description}`
+    .normalize('NFKC')
+    .toLowerCase()
+    .includes(text)
+    ? 1
+    : 0;
+}
 export const findProduct = (id: string) => PRODUCTS.find(p => p.id === id);
 export const money = (value: number) =>
   `₩${new Intl.NumberFormat('ko-KR').format(value)}`;

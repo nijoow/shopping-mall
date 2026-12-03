@@ -3,7 +3,12 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { databaseConfiguration } from './database-config';
 import { consumeVisitorLimit, assertVisitorCapacity } from './guest-limits';
 import { z } from 'zod';
-import { findProduct, MAX_QUANTITY, unitPrice } from '@/domain/catalog';
+import {
+  findProduct,
+  MAX_QUANTITY,
+  productPhoto,
+  unitPrice,
+} from '@/domain/catalog';
 import { canAdvanceOrder, orderTotals } from '@/domain/orders';
 import {
   configKey,
@@ -526,7 +531,7 @@ export class DemoRepository {
         return {
           productId: line.productId,
           name: line.product.name,
-          image: line.product.image,
+          image: productPhoto(line.product, line.config),
           size: line.size,
           quantity: line.quantity,
           unitPrice: line.unitPrice,

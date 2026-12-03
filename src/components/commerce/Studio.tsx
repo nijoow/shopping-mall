@@ -54,14 +54,24 @@ type Recovery = {
   buy?: boolean;
   href?: string;
 };
-function storeDraft(workspace: string, draft: DesignDraft) {
+function designKey({ name, config }: Pick<DesignDraft, 'name' | 'config'>) {
+  return JSON.stringify([name.trim(), configKey(config)]);
+}
+const draftStorageKey = (workspace: string, slot: string) =>
+  `nijoow:draft:${workspace}:${slot}`;
+function readDraft(workspace: string, slot: string, model: ModelId) {
+  try {
+    const raw = localStorage.getItem(draftStorageKey(workspace, slot));
+    const parsed = designDraftSchema.safeParse(JSON.parse(raw ?? 'null'));
+    if (parsed.success && parsed.data.config.model === model)
+      return parsed.data;
+  } catch {}
+}
+function storeDraft(workspace: string, draft: DesignDraft, slot?: string) {
   try {
     const value = JSON.stringify(draft);
-    localStorage.setItem(
-      `nijoow:draft:${workspace}:${draft.config.model}`,
-      value,
-    );
-    localStorage.setItem(`nijoow:draft:${workspace}:${draft.id}`, value);
+    localStorage.setItem(draftStorageKey(workspace, draft.id), value);
+    if (slot) localStorage.setItem(draftStorageKey(workspace, slot), value);
   } catch {}
 }
 export function Studio({
@@ -74,7 +84,8 @@ export function Studio({
   const { state } = useDemo(),
     params = useSearchParams();
   const designId = params.get('design'),
-    cartId = params.get('cart');
+    cartId = params.get('cart'),
+    source = params.get('source');
   if (!state)
     return (
       <DataGuard>
@@ -107,13 +118,14 @@ export function Studio({
     );
   return (
     <StudioEditor
-      key={`${state.workspaceId}:${designId ?? cartId ?? params.get('source') ?? model}`}
+      key={`${state.workspaceId}:${designId ?? cartId ?? source ?? model}`}
       model={model}
       fresh={params.has('new') || params.has('preset')}
       draftId={params.get('draft')}
       cartLine={cartLine}
       initial={existing}
       shared={shared}
+      source={source}
       preset={params.get('preset') ?? 'original'}
       initialSize={params.get('size') ?? ''}
       workspaceId={state.workspaceId}
@@ -124,6 +136,7 @@ function StudioEditor({
   model,
   initial,
   shared,
+  source,
   preset,
   initialSize,
   fresh,
@@ -134,6 +147,7 @@ function StudioEditor({
   model: ModelId;
   initial?: SavedDesign;
   shared?: Pick<SavedDesign, 'name' | 'config'>;
+  source: string | null;
   preset: string;
   initialSize: string;
   fresh: boolean;
@@ -144,55 +158,49 @@ function StudioEditor({
   const router = useRouter(),
     { state, mutate, notify } = useDemo();
   const product = findProduct(model)!;
-  const [draft] = useState<DesignDraft>(() => {
-    if (initial)
-      return {
-        id: initial.id,
-        name: initial.name,
-        config: initial.config,
-        version: initial.version,
-      };
-    if (cartLine?.config)
-      return {
-        id: crypto.randomUUID(),
-        name: `${product.name} — CART EDIT`,
-        config: cartLine.config,
-        version: 0,
-      };
-    const fallback = {
+  const slot = source ? `share:${source}` : cartLine ? undefined : model;
+  const [{ draft, baseline, persisted }] = useState(() => {
+    const asDraft = ({
+      id,
+      name,
+      config,
+      version,
+    }: SavedDesign): DesignDraft => ({ id, name, config, version });
+    if (initial) {
+      const draft = asDraft(initial);
+      return { draft, baseline: designKey(draft), persisted: initial };
+    }
+    const fallback: DesignDraft = {
       id: crypto.randomUUID(),
-      name: shared?.name
-        ? `${shared.name.slice(0, 34)} 사본`
-        : `${product.name} — MY EDIT`,
-      config: shared?.config ?? presetConfig(model, preset),
+      name: cartLine?.config
+        ? `${product.name} — CART EDIT`
+        : shared?.name
+          ? `${shared.name.slice(0, 34)} 사본`
+          : `${product.name} — MY EDIT`,
+      config: cartLine?.config ?? shared?.config ?? presetConfig(model, preset),
       version: 0,
     };
-    if (shared || fresh) return fallback;
-    try {
-      const raw = JSON.parse(
-        localStorage.getItem(
-          `nijoow:draft:${workspaceId}:${draftId ?? model}`,
-        ) ?? 'null',
-      );
-      const parsed = designDraftSchema.safeParse(raw);
-      if (
-        parsed.success &&
-        parsed.data.config.model === model &&
-        (!draftId || parsed.data.id === draftId)
-      )
-        return parsed.data;
-    } catch {}
-    const stored =
-      draftId &&
-      state?.designs.find(d => d.id === draftId && d.config.model === model);
-    if (stored)
-      return {
-        id: stored.id,
-        name: stored.name,
-        config: stored.config,
-        version: stored.version,
-      };
-    return fallback;
+    const cached =
+      cartLine || fresh
+        ? undefined
+        : readDraft(workspaceId, draftId ?? slot ?? model, model);
+    const matching =
+      cached && (!draftId || cached.id === draftId) ? cached : undefined;
+    const id = matching?.id ?? draftId;
+    const persisted = id
+      ? state?.designs.find(d => d.id === id && d.config.model === model)
+      : undefined;
+    const draft =
+      persisted && (!matching || matching.version < persisted.version)
+        ? asDraft(persisted)
+        : matching && (matching.version === 0 || persisted)
+          ? matching
+          : fallback;
+    return {
+      draft,
+      baseline: designKey(persisted ?? fallback),
+      persisted,
+    };
   });
   const [config, setConfig] = useState(draft.config),
     [name, setName] = useState(draft.name),
@@ -204,7 +212,13 @@ function StudioEditor({
     [cameraView, setCameraView] = useState('front'),
     [zoom, setZoom] = useState(1.2),
     [compare, setCompare] = useState(false),
-    [saving, setSaving] = useState('저장 준비'),
+    [saving, setSaving] = useState(() =>
+      designKey(draft) !== baseline
+        ? '저장 대기'
+        : persisted
+          ? '저장 완료'
+          : '저장 준비',
+    ),
     [renderReady, setRenderReady] = useState(false),
     [error, setError] = useState(''),
     [recovery, setRecovery] = useState<Recovery | null>(null),
@@ -218,13 +232,24 @@ function StudioEditor({
   const recoveryRef = useRef<Recovery | null>(null);
   const capture = useRef<Capture | null>(null),
     latest = useRef<DesignDraft>(draft),
-    saved = useRef<SavedDesign | null>(initial ?? null),
-    savedKey = useRef(
-      initial ? `${initial.name}:${configKey(initial.config)}` : '',
-    ),
+    saved = useRef<SavedDesign | null>(persisted ?? null),
+    savedKey = useRef(baseline),
     queue = useRef<Promise<SavedDesign | null>>(
-      Promise.resolve(initial ?? null),
+      Promise.resolve(persisted ?? null),
     );
+  const preserveDraft = useCallback(
+    (current: DesignDraft) => {
+      storeDraft(workspaceId, current, slot);
+      if (!(source || fresh || draftId)) return;
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('draft') === current.id) return;
+      url.searchParams.delete('preset');
+      url.searchParams.delete('new');
+      url.searchParams.set('draft', current.id);
+      window.history.replaceState(null, '', url);
+    },
+    [workspaceId, slot, source, fresh, draftId],
+  );
   const captureReady = useCallback((fn: Capture | null) => {
     capture.current = fn;
     setRenderReady(!!fn);
@@ -249,66 +274,62 @@ function StudioEditor({
     },
     [],
   );
-  const save = useCallback(() => {
-    const task = async () => {
-      const current = latest.current,
-        key = `${current.name}:${configKey(current.config)}`;
-      if (savedKey.current === key && saved.current?.preview)
-        return saved.current;
-      setSaving('저장 중');
-      let preview: string | null = null;
-      try {
-        preview = capture.current?.() ?? null;
-      } catch {}
-      try {
-        const result = await mutate<SavedDesign>('design.save', {
-          ...current,
-          preview,
-        });
-        latest.current = { ...latest.current, version: result.version };
-        saved.current = result;
-        savedKey.current = key;
-        storeDraft(workspaceId, latest.current);
-        setSaving(
-          `${latest.current.name}:${configKey(latest.current.config)}` === key
-            ? '저장 완료'
-            : '저장 대기',
-        );
-        if (
-          recoveryRef.current?.action === 'save' ||
-          recoveryRef.current?.error.code === 'CONFLICT'
-        )
-          clearRecovery();
-        return result;
-      } catch (e) {
-        setSaving('저장 실패');
-        report(e, 'save');
-        throw e;
-      }
-    };
-    queue.current = queue.current.catch(() => null).then(task);
-    return queue.current;
-  }, [mutate, model, workspaceId, report, clearRecovery]);
+  const save = useCallback(
+    (force = false) => {
+      const task = async () => {
+        const current = latest.current,
+          key = designKey(current);
+        if (savedKey.current === key && (!force || saved.current))
+          return saved.current;
+        setSaving('저장 중');
+        let preview: string | null = null;
+        try {
+          preview = capture.current?.() ?? null;
+        } catch {}
+        try {
+          const result = await mutate<SavedDesign>('design.save', {
+            ...current,
+            preview,
+          });
+          latest.current = { ...latest.current, version: result.version };
+          saved.current = result;
+          savedKey.current = key;
+          preserveDraft(latest.current);
+          setSaving(
+            designKey(latest.current) === key ? '저장 완료' : '저장 대기',
+          );
+          if (
+            recoveryRef.current?.action === 'save' ||
+            recoveryRef.current?.error.code === 'CONFLICT'
+          )
+            clearRecovery();
+          return result;
+        } catch (e) {
+          setSaving('저장 실패');
+          report(e, 'save');
+          throw e;
+        }
+      };
+      queue.current = queue.current.catch(() => null).then(task);
+      return queue.current;
+    },
+    [mutate, preserveDraft, report, clearRecovery],
+  );
   useEffect(() => {
-    storeDraft(workspaceId, latest.current);
-    if (fresh || draftId) {
-      const url = new URL(window.location.href);
-      if (url.searchParams.get('draft') !== latest.current.id) {
-        url.searchParams.delete('preset');
-        url.searchParams.delete('new');
-        url.searchParams.set('draft', latest.current.id);
-        window.history.replaceState(null, '', url);
-      }
-    }
+    if (
+      saving !== '저장 대기' ||
+      savedKey.current === designKey({ name, config })
+    )
+      return;
     const timer = setTimeout(() => {
       void save().catch(() => undefined);
     }, 1100);
     return () => clearTimeout(timer);
-  }, [config, name, save, model, workspaceId, renderReady, fresh, draftId]);
+  }, [config, name, save, saving]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       const current = latest.current;
-      if (savedKey.current !== `${current.name}:${configKey(current.config)}`) {
+      if (savedKey.current !== designKey(current)) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -334,11 +355,19 @@ function StudioEditor({
     event.preventDefault();
     void leave(href);
   }
+  function edit(update: Partial<Pick<DesignDraft, 'name' | 'config'>>) {
+    const wasDirty = savedKey.current !== designKey(latest.current);
+    const current = { ...latest.current, ...update };
+    latest.current = current;
+    const dirty = savedKey.current !== designKey(current);
+    if (dirty || wasDirty || saved.current) preserveDraft(current);
+    setSaving(dirty ? '저장 대기' : saved.current ? '저장 완료' : '저장 준비');
+  }
   function change(next: DesignConfig) {
     setPast(p => [...p.slice(-29), config]);
     setFuture([]);
     setConfig(next);
-    latest.current = { ...latest.current, config: next };
+    edit({ config: next });
     setCompare(false);
   }
   function undo() {
@@ -347,7 +376,7 @@ function StudioEditor({
     setFuture(f => [config, ...f]);
     setPast(p => p.slice(0, -1));
     setConfig(previous);
-    latest.current = { ...latest.current, config: previous };
+    edit({ config: previous });
   }
   function redo() {
     if (!future.length) return;
@@ -355,7 +384,7 @@ function StudioEditor({
     setPast(p => [...p, config]);
     setFuture(f => f.slice(1));
     setConfig(next);
-    latest.current = { ...latest.current, config: next };
+    edit({ config: next });
   }
   const sizeOptions = useRef<HTMLDivElement>(null);
   const requestedSizeFocus = useRef(false);
@@ -423,7 +452,7 @@ function StudioEditor({
     setSharing(true);
     clearRecovery();
     try {
-      const design = await save();
+      const design = await save(true);
       if (!design) return;
       const { token } = await mutate<{ token: string }>(
         'design.share',
@@ -786,7 +815,7 @@ function StudioEditor({
                 value={name}
                 onChange={e => {
                   setName(e.target.value);
-                  latest.current = { ...latest.current, name: e.target.value };
+                  edit({ name: e.target.value });
                 }}
               />
             </label>
@@ -851,8 +880,9 @@ function StudioEditor({
                         id: crypto.randomUUID(),
                         version: 0,
                       };
+                      saved.current = null;
                       savedKey.current = '';
-                      void save().catch(() => undefined);
+                      void save(true).catch(() => undefined);
                     }}
                   >
                     사본으로 저장
